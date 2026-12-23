@@ -40,11 +40,16 @@ REXREVIEW_REX=$(which rex) test/e2e.sh
 
 ## Release
 
-```sh
-gh release create vX.Y.Z
-```
+Each merged pull request is released: GitHub Actions runs the tests again, tags the next
+version, builds the binaries, and opens and merges a pull request that updates the
+Homebrew cask. A pull request title that starts with `feat` bumps the minor version, any
+other the patch. A change to nothing but docs, tests, workflows or the cask releases nothing.
 
-GitHub Actions runs the tests again, builds the binaries, and updates the Homebrew cask.
+To choose the version:
+
+```sh
+gh workflow run release.yml -f version=vX.Y.Z
+```
 
 ## Upstream
 
