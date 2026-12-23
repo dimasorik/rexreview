@@ -40,6 +40,15 @@ const (
 	markdownViewRendered markdownView = "rendered"
 )
 
+// editorPlacement is where e opens a terminal editor inside Rex.
+type editorPlacement string
+
+const (
+	editorPlacementRight editorPlacement = "right"
+	editorPlacementDown  editorPlacement = "down"
+	editorPlacementFloat editorPlacement = "float"
+)
+
 type position string
 
 const (
@@ -57,22 +66,27 @@ func (p position) stacked() bool { return p == positionTop || p == positionBotto
 
 // The values that each setting accepts, in error message order.
 var (
-	layouts       = []Layout{LayoutUnified, LayoutSplit}
-	configScopes  = []Scope{ScopeUncommitted, ScopeBranch, ScopeLastTurn}
-	markdownViews = []markdownView{markdownViewSource, markdownViewRendered}
-	positions     = []position{positionRight, positionBottom, positionLeft, positionTop}
+	layouts          = []Layout{LayoutUnified, LayoutSplit}
+	configScopes     = []Scope{ScopeUncommitted, ScopeBranch, ScopeLastTurn}
+	markdownViews    = []markdownView{markdownViewSource, markdownViewRendered}
+	positions        = []position{positionRight, positionBottom, positionLeft, positionTop}
+	editorPlacements = []editorPlacement{editorPlacementRight, editorPlacementDown, editorPlacementFloat}
 )
 
 // config holds the rexreview settings. The toggle action reads rexreview.lua
 // next to the Rex init.lua. It passes the settings as JSON in --config.
 type config struct {
-	Layout       Layout       `json:"layout"`
-	DefaultScope Scope        `json:"default_scope"`
-	ReviewPrefix string       `json:"review_prefix"`
-	Editor       string       `json:"editor"`
-	URLOpener    string       `json:"url_opener"`
-	MarkdownView markdownView `json:"markdown_view"`
-	FileList     position     `json:"file_list"`
+	Layout       Layout `json:"layout"`
+	DefaultScope Scope  `json:"default_scope"`
+	ReviewPrefix string `json:"review_prefix"`
+	Editor       string `json:"editor"`
+	// DiffEditor is "" to use the diff mode of the editor.
+	DiffEditor string `json:"diff_editor"`
+	// EditorPlacement applies only to a terminal editor inside Rex.
+	EditorPlacement editorPlacement `json:"editor_placement"`
+	URLOpener       string          `json:"url_opener"`
+	MarkdownView    markdownView    `json:"markdown_view"`
+	FileList        position        `json:"file_list"`
 	// FileListWidth is in columns. It is 0 if not set.
 	FileListWidth int  `json:"file_list_width"`
 	DiffSigns     bool `json:"diff_signs"`
@@ -130,10 +144,11 @@ const minNavigatorWidth = 16
 
 func defaultConfig() config {
 	return config{
-		Layout:       LayoutUnified,
-		DefaultScope: ScopeUncommitted,
-		MarkdownView: markdownViewSource,
-		FileList:     positionRight,
+		Layout:          LayoutUnified,
+		DefaultScope:    ScopeUncommitted,
+		EditorPlacement: editorPlacementRight,
+		MarkdownView:    markdownViewSource,
+		FileList:        positionRight,
 	}
 }
 
@@ -209,6 +224,7 @@ func (c config) validateChoices(set map[string]jsontext.Value) error {
 		validateChoice("layout", c.Layout, layouts),
 		validateChoice("default_scope", c.DefaultScope, configScopes),
 		validateChoice("markdown_view", c.MarkdownView, markdownViews),
+		validateChoice("editor_placement", c.EditorPlacement, editorPlacements),
 		validateChoice("file_list", c.FileList, positions),
 	); err != nil {
 		return err
@@ -232,6 +248,12 @@ func (c config) validateTexts(set map[string]jsontext.Value) error {
 			known: []string{"file", "line"},
 		},
 		{
+			key:   "diff_editor",
+			value: c.DiffEditor,
+			want:  "a command with only {old}, {new} and {line}",
+			known: []string{"old", "new", "line"},
+		},
+		{
 			key:   "url_opener",
 			value: c.URLOpener,
 			want:  "a command with only {url}",
@@ -243,6 +265,9 @@ func (c config) validateTexts(set map[string]jsontext.Value) error {
 		if blank || !hasOnlyPlaceholders(k.value, k.known...) {
 			return invalidError(k.key, k.want, k.value)
 		}
+	}
+	if strings.Contains(c.DiffEditor, "{old}") != strings.Contains(c.DiffEditor, "{new}") {
+		return invalidError("diff_editor", "a command with both {old} and {new}, or neither", c.DiffEditor)
 	}
 	w := splitWords(c.URLOpener)
 	noProgram := len(w) == 0 || w[0] == "" || strings.Contains(w[0], "{url}")

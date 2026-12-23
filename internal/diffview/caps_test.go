@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -61,10 +62,25 @@ func TestHighlighterLargeFile(t *testing.T) {
 	src := "package a\n" + strings.Repeat(comment+"\n", 400) + "func f() {}\n" // about 560 KB
 	h := newHighlighter("x.go", src)
 	wait(t, h)
-	for i, want := range map[int]string{0: "package a", 1: comment, 401: "func f() {}"} {
+	for i, want := range map[int]string{0: "package a", 401: "func f() {}"} {
 		if l, _, _ := h.Line(i); !colored(l) || ansi.Strip(l) != want {
 			t.Errorf("line %d = %.40q…, want it highlighted", i, l)
 		}
+	}
+	// A long line has a time limit. A busy machine can pause for longer, and
+	// the line is then plain, so do not rely on one line.
+	n := 0
+	for i := 1; i <= 400; i++ {
+		l, _, _ := h.Line(i)
+		if ansi.Strip(l) != comment {
+			t.Fatalf("line %d = %.40q…, want the text of the comment", i, l)
+		}
+		if colored(l) {
+			n++
+		}
+	}
+	if n < 200 {
+		t.Errorf("%d of 400 long lines have colors, want most", n)
 	}
 }
 
@@ -102,6 +118,30 @@ func TestHighlighterStop(t *testing.T) {
 	if d := time.Since(start); d > time.Second && !slow {
 		t.Errorf("lexing runs %v after Stop, want at most a second", d)
 	}
+}
+
+// A stopped Highlighter must leave no goroutine behind, or synctest finds a
+// deadlock. One that starts again must give the lines of one that did not
+// stop, also inside a comment that spans the place where it stopped.
+func TestHighlighterStopAgain(t *testing.T) {
+	t.Parallel()
+	src := "package a\n" + strings.Repeat("var x = 1\n", 300) +
+		"/*\n" + strings.Repeat("comment\n", 300) + "*/\nfunc f() {}\n"
+	want := newHighlighter("a.go", src)
+	wait(t, want)
+	synctest.Test(t, func(t *testing.T) {
+		newHighlighter("a.go", src).Stop()
+		h := newHighlighter("a.go", src)
+		h.Line(0)
+		h.Stop()
+		synctest.Wait()
+		for i := range strings.Count(src, "\n") {
+			w, _, _ := want.Line(i)
+			if l, _, final := h.Line(i); l != w || !final {
+				t.Fatalf("line %d = %q, final %v, want %q, final", i, l, final, w)
+			}
+		}
+	})
 }
 
 func TestHighlighterTypicalFile(t *testing.T) {

@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
+	vt "charm.land/cvt"
 
 	"github.com/dimasorik/rexreview/internal/testgit"
 )

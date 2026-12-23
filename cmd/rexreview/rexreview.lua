@@ -9,6 +9,8 @@ local settings = {
   -- placement = "split", -- split, zoomed, tab, or overlay
   -- direction = "right", -- of the split: right or down
   -- layout = "unified", -- or split
+  -- diff_editor = "vimdiff {old} {new}", -- for E, if your editor has no diff mode
+  -- editor_placement = "right", -- where e opens a terminal editor: right, down, or float
 }
 
 -- rexreview_toggle.lua has the toggle action, and rexreview writes it. If it
