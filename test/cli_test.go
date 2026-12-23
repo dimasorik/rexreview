@@ -33,7 +33,7 @@ func TestScripts(t *testing.T) {
 			if err := os.Mkdir(fake, 0o755); err != nil {
 				return err
 			}
-			err := os.WriteFile(filepath.Join(fake, "rex"), []byte(fakeRexCLI), 0o755)
+			err := testgit.WriteExecutable(filepath.Join(fake, "rex"), []byte(fakeRexCLI))
 			if err != nil {
 				return err
 			}
