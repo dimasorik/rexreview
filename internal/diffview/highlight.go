@@ -5,6 +5,7 @@ package diffview
 import (
 	"cmp"
 	"image/color"
+	"iter"
 	"slices"
 	"strings"
 	"sync"
@@ -12,8 +13,8 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/lexers"
 )
 
 // Cache is a render cache. It is not safe for concurrent use.
@@ -80,7 +81,7 @@ const (
 )
 
 func highlightLine(lexer chroma.Lexer, source string, ts *tokenStyler, value func(string) string) (out string, ok bool) {
-	it, err := lexer.Tokenise(nil, source)
+	it, err := lexer.Tokenise(source)
 	if err != nil {
 		return "", false
 	}
@@ -123,7 +124,7 @@ func (v *View) highlightCode(source string, bg color.Color) string {
 
 // it must not be coalesced. A coalesced lexer can take very long to
 // return a token, or never return one.
-func renderTokens(it chroma.Iterator, ts *tokenStyler, value func(string) string, deadline time.Time) (out string, ok bool) {
+func renderTokens(it iter.Seq[chroma.Token], ts *tokenStyler, value func(string) string, deadline time.Time) (out string, ok bool) {
 	defer func() {
 		if recover() != nil {
 			ok = false
@@ -131,7 +132,7 @@ func renderTokens(it chroma.Iterator, ts *tokenStyler, value func(string) string
 	}()
 	var b, run strings.Builder
 	var t chroma.TokenType
-	for token := it(); token != chroma.EOF; token = it() {
+	for token := range it {
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			return "", false
 		}
@@ -255,15 +256,22 @@ type Highlighter struct {
 	fallback func(string) string
 
 	// Used only by the background goroutine.
-	lexer   chroma.Lexer    // nil to lex the whole source
-	it      chroma.Iterator // not coalesced
-	ts      *tokenStyler
-	process func(string) string
-	cur     strings.Builder
-	run     strings.Builder
-	runType chroma.TokenType
-	src     string // for fallback after a panic
-	spent   time.Duration
+	lexer   chroma.Lexer
+	perLine bool // lex each line on its own, not the whole source
+	// pull reads tokens from a lexer that is not coalesced. It lives only
+	// while the goroutine runs, because a stopped Highlighter can be dropped,
+	// and a pull that is never stopped keeps its goroutine. read counts the
+	// tokens that pull returned, so that lexing can go on after a Stop.
+	pull     func() (chroma.Token, bool)
+	stopPull func()
+	read     int
+	ts       *tokenStyler
+	process  func(string) string
+	cur      strings.Builder
+	run      strings.Builder
+	runType  chroma.TokenType
+	src      string // for fallback after a panic
+	spent    time.Duration
 }
 
 const lexBatch = 256
@@ -281,16 +289,13 @@ func NewHighlighter(path, src string, bg color.Color, processValue, fallback fun
 	lexer := fileLexer(path, src)
 	perLine := len(src) > maxHighlightFile || slices.Contains(eagerLexers, lexer.Config().Name) ||
 		slices.ContainsFunc(h.plain, func(l string) bool { return len(l) > maxHighlightLine })
-	if perLine {
-		h.lexer = lexer
-	} else {
-		// Not coalesced, so Stop and lexBudget act between any two tokens.
-		it, err := lexer.Tokenise(nil, src)
-		if err != nil {
+	h.lexer, h.perLine = lexer, perLine
+	if !perLine {
+		h.src = src
+		if err := h.startPull(); err != nil {
 			h.lines, h.done = strings.Split(fallback(src), "\n"), true
 			return h
 		}
-		h.it, h.src = it, src
 	}
 	h.start()
 	return h
@@ -312,6 +317,7 @@ func (h *Highlighter) lexAll(n int) {
 		h.done = eof
 		stop := eof || h.stop.Load()
 		if stop {
+			h.release()
 			h.running = false
 		}
 		close(h.grew)
@@ -327,10 +333,28 @@ func (h *Highlighter) lex(done, n int) (lines []string, eof bool) {
 	start := time.Now()
 	defer func() { h.spent += time.Since(start) }()
 	overBudget := func() bool { return h.spent+time.Since(start) > lexBudget }
-	if h.lexer != nil {
+	if h.perLine {
 		return h.lexLines(done, n, overBudget)
 	}
+	if h.pull == nil && h.startPull() != nil {
+		return h.plainFrom(done), true
+	}
 	return h.lexTokens(done, n, overBudget)
+}
+
+// startPull lexes the source, and after a Stop skips the tokens that were
+// read before it. Not coalesced, so Stop and lexBudget act between any two
+// tokens.
+func (h *Highlighter) startPull() error {
+	seq, err := h.lexer.Tokenise(h.src)
+	if err != nil {
+		return err
+	}
+	h.pull, h.stopPull = iter.Pull(seq)
+	for range h.read {
+		h.pull()
+	}
+	return nil
 }
 
 func (h *Highlighter) lexLines(done, n int, overBudget func() bool) (lines []string, eof bool) {
@@ -353,19 +377,20 @@ func (h *Highlighter) lexTokens(done, n int, overBudget func() bool) (lines []st
 		if h.stop.Load() {
 			return lines, false
 		}
-		token, ok := h.next()
+		token, more, ok := h.next()
 		if !ok || overBudget() {
 			return append(lines, h.plainFrom(done+len(lines))...), true
 		}
-		if token.Value == "" && token != chroma.EOF {
+		if more && token.Value == "" {
 			continue
 		}
-		if h.run.Len() > 0 && (token.Type != h.runType || token == chroma.EOF) {
+		if h.run.Len() > 0 && (!more || token.Type != h.runType) {
 			lines = h.addRun(lines)
 		}
-		if token == chroma.EOF {
+		if !more {
 			lines = append(lines, h.cur.String())
-			h.it, h.cur, h.src = nil, strings.Builder{}, ""
+			h.release()
+			h.cur, h.src = strings.Builder{}, ""
 			return lines, true
 		}
 		h.runType = token.Type
@@ -392,8 +417,17 @@ func (h *Highlighter) addRun(lines []string) []string {
 
 func (h *Highlighter) plainFrom(i int) []string {
 	all := strings.Split(h.fallback(h.src), "\n")
-	h.it, h.cur, h.run, h.src = nil, strings.Builder{}, strings.Builder{}, ""
+	h.release()
+	h.cur, h.run, h.src = strings.Builder{}, strings.Builder{}, ""
 	return all[min(i, len(all)):]
+}
+
+// release ends the pull goroutine.
+func (h *Highlighter) release() {
+	if h.stopPull != nil {
+		h.stopPull()
+	}
+	h.pull, h.stopPull = nil, nil
 }
 
 func (h *Highlighter) lexLine(l string) string {
@@ -406,13 +440,17 @@ func (h *Highlighter) lexLine(l string) string {
 	return h.fallback(l)
 }
 
-func (h *Highlighter) next() (token chroma.Token, ok bool) {
+// next reports more false at the end of the tokens, and ok false if
+// chroma panics.
+func (h *Highlighter) next() (token chroma.Token, more, ok bool) {
 	defer func() {
 		if recover() != nil {
 			ok = false
 		}
 	}()
-	return h.it(), true
+	token, more = h.pull()
+	h.read++
+	return token, more, true
 }
 
 // Line returns the 0-based line i, or ok false past the last line. If the

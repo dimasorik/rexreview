@@ -1,16 +1,16 @@
 package test
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
-	"github.com/charmbracelet/x/vt"
+	vt "charm.land/cvt"
 
 	"github.com/dimasorik/rexreview/internal/testgit"
 )
@@ -173,10 +173,7 @@ func TestSend(t *testing.T) {
 		`block.event {"block_id":"block:pi","event":{"type":"paste",`+
 			`"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi s"}}}`,
 		`session.focus_block {"block_id":"block:pi"}`)
-	gate := filepath.Join(rex.dir, "gate")
-	if err := syscall.Mkfifo(gate, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	release := hold(t, rex.dir)
 	comment(tm, "hi")
 	tm.keys("s")
 	rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi"}`)
@@ -184,9 +181,7 @@ func TestSend(t *testing.T) {
 	tm.typed("edit")
 	tm.keys("enter")
 	tm.waitFor("a.go:4 (removed)  hi edit")
-	if err := os.WriteFile(gate, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	tm.keys("esc")
 	tm.waitFor("sent 1 comment to agent", "💬 hi edit")
 }
@@ -277,6 +272,7 @@ func TestMouse(t *testing.T) {
 func TestQuit(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "hi")
+	// Q alone asks too, and a repeated q does not quit.
 	tm.keys("Q", "q")
 	tm.waitFor("1 unsent comment will be lost",
 		"Q quit (1 pending) · esc cancel · s send 1 · y copy")
@@ -286,6 +282,13 @@ func TestQuit(t *testing.T) {
 	tm.keys("q", "Q")
 	if err := tm.exited(); err != nil {
 		t.Errorf("q, Q exits with %v, want no error", err)
+	}
+
+	tm = start(t, newRepo(t), opts{})
+	tm.waitFor("Changes (2)")
+	tm.keys("Q") // nothing to lose, so nothing to ask
+	if err := tm.exited(); err != nil {
+		t.Errorf("Q exits with %v, want no error", err)
 	}
 }
 
@@ -385,14 +388,31 @@ func TestCommentStaleWhileOpen(t *testing.T) {
 }
 
 func TestEditorInPane(t *testing.T) {
-	repo := newRepo(t)
-	rex := newRex(t, repo)
-	bin := tools(t, map[string]string{"nvim": ""})
-	tm := start(t, repo, opts{rex: rex, path: bin, env: []string{"EDITOR=nvim"}})
-	tm.keys("]", "j", "e")
-	rex.expectCalls(t, "split -s S -b block:self --cwd "+repo+" -- sh -c nvim +4 '"+
-		filepath.Join(repo, "a.go")+"'")
-	tm.waitFor("opened a.go")
+	for _, c := range []struct{ placement, call string }{
+		{"", "split -s S -b block:self --cwd {repo} --split right -- sh -c nvim +4 '{file}'"},
+		{"down", "split -s S -b block:self --cwd {repo} --split below -- sh -c nvim +4 '{file}'"},
+		{
+			"float",
+			`api call -s S session.new_layer {"bounds":[0.1,0.1,0.8,0.8],"focus":true,` +
+				`"layout":{"block":{"flavor":"com.superlogical.terminal.shell","label":"editor",` +
+				`"options":{"command":["sh","-c","nvim +4 '{file}'"],"cwd":"{repo}"}}}}`,
+		},
+	} {
+		t.Run(cmp.Or(c.placement, "default"), func(t *testing.T) {
+			repo := newRepo(t)
+			rex := newRex(t, repo)
+			bin := tools(t, map[string]string{"nvim": ""})
+			o := opts{rex: rex, path: bin, env: []string{"EDITOR=nvim"}}
+			if c.placement != "" {
+				o.args = []string{"-config", `{"editor_placement": "` + c.placement + `"}`}
+			}
+			tm := start(t, repo, o)
+			tm.keys("]", "j", "e")
+			rex.expectCalls(t, strings.NewReplacer(
+				"{repo}", repo, "{file}", filepath.Join(repo, "a.go")).Replace(c.call))
+			tm.waitFor("opened a.go")
+		})
+	}
 }
 
 func TestWindowEditor(t *testing.T) {

@@ -344,6 +344,12 @@ type model struct {
 	click        clickState
 	help         help.Model
 
+	// commentBoxLine is the line of the main pane where the comment box
+	// starts, or -1 if it is not shown. mainLines sets it.
+	commentBoxLine int
+
+	canceled string // the last comment text that Esc or a delete dropped
+
 	flashText  string
 	flashUntil time.Time
 
@@ -358,6 +364,7 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 	ta.ShowLineNumbers = false
 	ta.Prompt = "│ "
 	ta.SetHeight(3)
+	ta.SetVirtualCursor(false) // View puts the terminal's cursor there
 	ta.KeyMap.InsertNewline.SetKeys(defaultKeys().InsertNewline.Keys()...)
 
 	m := model{
@@ -402,6 +409,7 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 		cancel(nil)
 	}
 	m.changes.pane.selStart, m.allFiles.pane.selStart, m.pr.pane.selStart = -1, -1, -1
+	m.commentBoxLine = -1
 	m.followCursor()
 	m.cfg = cfg
 	m.keys = defaultKeys()

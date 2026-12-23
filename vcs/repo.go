@@ -51,9 +51,10 @@ var (
 
 // Repo is a git repository.
 type Repo struct {
-	root  string
-	index string
-	env   []string
+	root     string
+	index    string
+	stateDir string
+	env      []string
 	// supers holds the working trees of the superprojects, nearest first,
 	// if r is a submodule.
 	supers []string
@@ -91,12 +92,12 @@ func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 	}
 	// Resolve symbolic links once, so Contains and Owns compare real paths.
 	r.root = evalSymlinks(strings.TrimSuffix(root, "\n"))
-	index, err := r.run(ctx, nil,
-		"rev-parse", "--path-format=absolute", "--git-path", "index")
-	if err != nil {
+	if r.index, err = r.privatePath(ctx, "index"); err != nil {
 		return nil, err
 	}
-	r.index = strings.TrimSuffix(index, "\n")
+	if r.stateDir, err = r.privatePath(ctx, "rexreview"); err != nil {
+		return nil, err
+	}
 	r.supers = r.superprojects(ctx)
 	return r, nil
 }
@@ -115,6 +116,12 @@ func (r *Repo) superprojects(ctx context.Context) []string {
 	}
 }
 
+// privatePath returns the path of a file in the git directory.
+func (r *Repo) privatePath(ctx context.Context, name string) (string, error) {
+	out, err := r.run(ctx, nil, "rev-parse", "--path-format=absolute", "--git-path", name)
+	return strings.TrimSuffix(out, "\n"), err
+}
+
 // Close removes the temporary files. It waits for a running SnapshotTree.
 func (r *Repo) Close() error {
 	r.snapLock <- struct{}{}
@@ -126,6 +133,10 @@ func (r *Repo) Close() error {
 	}
 	return os.RemoveAll(dir)
 }
+
+// StateDir returns the directory in the git directory of this worktree where
+// rexreview can keep its files. It may not exist.
+func (r *Repo) StateDir() string { return r.stateDir }
 
 // Root returns the top directory of the working tree.
 func (r *Repo) Root() string { return r.root }
@@ -268,7 +279,7 @@ func (r *Repo) SnapshotTree(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("snapshot: %w", err)
 	}
-	if err := r.removeIgnored(ctx, env); err != nil {
+	if err := r.syncIgnored(ctx, env); err != nil {
 		return "", fmt.Errorf("snapshot: %w", err)
 	}
 	_, err = r.run(ctx, env, "add", "-A", "--ignore-errors")
@@ -310,37 +321,64 @@ func (r *Repo) privateIndex() ([]string, error) {
 	return []string{"GIT_INDEX_FILE=" + filepath.Join(r.snapDir, "index")}, nil
 }
 
-// removeIgnored is necessary, because "git add -A" keeps newly ignored files.
-func (r *Repo) removeIgnored(ctx context.Context, env []string) error {
+// syncIgnored makes the private index track the ignored files that the
+// real index tracks, and no others. It is necessary, because "git add -A"
+// keeps newly ignored files, and it does not add back an ignored file that
+// is tracked, after the file was deleted and came back.
+func (r *Repo) syncIgnored(ctx context.Context, env []string) error {
 	ignored := []string{"ls-files", "-z", "-c", "-i", "--exclude-standard"}
-	out, err := r.run(ctx, env, ignored...)
-	if err != nil || out == "" {
-		return err
-	}
-	tracked, err := r.run(ctx, nil, ignored...) // keep files added with "git add -f"
+	private, err := r.run(ctx, env, ignored...)
 	if err != nil {
 		return err
 	}
-	keep := map[string]bool{}
-	for p := range strings.SplitSeq(tracked, "\x00") {
-		keep[p] = true
+	tracked, err := r.run(ctx, nil, ignored...) // as with "git add -f"
+	if err != nil || private == "" && tracked == "" {
+		return err
 	}
-	var removed strings.Builder
-	for p := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
+	inPrivate, keep := nulSet(private), nulSet(tracked)
+	var removed, restored strings.Builder
+	for p := range inPrivate {
 		if !keep[p] {
-			removed.WriteString(p)
-			removed.WriteString("\x00")
+			removed.WriteString(p + "\x00")
 		}
 	}
-	if removed.Len() == 0 {
-		return nil
+	for p := range keep {
+		if inPrivate[p] {
+			continue
+		}
+		// update-index fails on a directory, such as a file that became one.
+		if info, err := os.Lstat(filepath.Join(r.root, filepath.FromSlash(p))); err != nil || !info.IsDir() {
+			restored.WriteString(p + "\x00")
+		}
 	}
-	// -f drops a file whose staged text is old. Literal pathspecs stop a
-	// name such as *.txt from matching other files.
-	env = append(slices.Clone(env), "GIT_LITERAL_PATHSPECS=1")
-	_, err = r.runInput(ctx, env, strings.NewReader(removed.String()),
-		"rm", "--cached", "-f", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul")
-	return err
+	if removed.Len() > 0 {
+		// -f drops a file whose staged text is old. Literal pathspecs stop
+		// a name such as *.txt from matching other files.
+		env := append(slices.Clone(env), "GIT_LITERAL_PATHSPECS=1")
+		_, err := r.runInput(ctx, env, strings.NewReader(removed.String()),
+			"rm", "--cached", "-f", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul")
+		if err != nil {
+			return err
+		}
+	}
+	if restored.Len() > 0 {
+		// update-index takes paths, not patterns, and does not read the
+		// ignore rules. --remove skips a file that is gone again.
+		_, err := r.runInput(ctx, env, strings.NewReader(restored.String()),
+			"update-index", "--add", "--remove", "-z", "--stdin")
+		return err
+	}
+	return nil
+}
+
+func nulSet(s string) map[string]bool {
+	set := map[string]bool{}
+	for p := range strings.SplitSeq(strings.TrimSuffix(s, "\x00"), "\x00") {
+		if p != "" {
+			set[p] = true
+		}
+	}
+	return set
 }
 
 // copyIndex keeps the modification time of the original. Git uses it to
