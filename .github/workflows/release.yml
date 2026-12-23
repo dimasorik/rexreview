@@ -12,9 +12,9 @@ permissions:
 jobs:
   # CI runs only on branches, so a release runs the tests again.
   test:
-    # GitHub cancels a job that waits 15 minutes for a runner. If that keeps
-    # happening, try macos-15-intel: the two kinds run short at different times.
-    runs-on: macos-latest
+    # On Linux: GitHub's macOS runners are often short, and a release must not
+    # wait for one. CI's test-macos job covers macOS on master.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
