@@ -55,12 +55,15 @@ func release(t *testing.T, tag, bin string, tampered bool) string {
 		name:             {Data: archive},
 		"sha256sums.txt": {Data: []byte(hex.EncodeToString(sum[:]) + "  " + name + "\n")},
 	}
-	srv := httptest.NewServer(http.FileServerFS(files))
-	t.Cleanup(srv.Close)
+	// Start the server only once files is complete: it reads the map.
+	srv := httptest.NewUnstartedServer(http.FileServerFS(files))
+	url := "http://" + srv.Listener.Addr().String()
 	files["latest"] = &fstest.MapFile{Data: []byte(`{"tag_name": "` + tag + `", "assets": [` +
-		`{"name": "` + name + `", "browser_download_url": "` + srv.URL + "/" + name + `"},` +
-		`{"name": "sha256sums.txt", "browser_download_url": "` + srv.URL + `/sha256sums.txt"}]}`)}
-	return srv.URL + "/latest"
+		`{"name": "` + name + `", "browser_download_url": "` + url + "/" + name + `"},` +
+		`{"name": "sha256sums.txt", "browser_download_url": "` + url + `/sha256sums.txt"}]}`)}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return url + "/latest"
 }
 
 func TestUpdate(t *testing.T) {

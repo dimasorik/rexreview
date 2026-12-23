@@ -16,10 +16,37 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Rex runs only on macOS, so rexreview is tested there.
+  # The required check. GitHub's macOS runners are often short, and a job
+  # that gets none in 15 minutes is cancelled, so the gate runs on Linux.
   test:
-    # GitHub cancels a job that waits 15 minutes for a runner. If that keeps
-    # happening, try macos-15-intel: the two kinds run short at different times.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          # go.mod has no patch version. Build with the newest 1.x.y.
+          check-latest: true
+      # The tests expect gh to be missing from /usr/bin, where Ubuntu has it.
+      - run: sudo rm /usr/bin/gh
+      - run: go vet ./...
+      # The tests in test/ time a real rexreview. Beside the other packages
+      # under -race, they get too little CPU and time out. So run them alone.
+      - run: go test -race -count=1 $(go list ./... | grep -v -e '/test$' -e '/diff$')
+      # chroma gives each regexp match 250 ms of wall time. Under -race,
+      # beside other packages and many parallel tests, a match can wait
+      # longer, and a line gets other colors. So run diff alone.
+      - run: go test -race -count=1 -parallel 2 ./diff
+      - run: go test -race -count=1 ./test
+      # A second run in a random order finds a test that depends on another.
+      - run: go test -count=2 -shuffle=on ./vcs/ ./rex/ ./update/ ./internal/...
+      - run: go test -count=2 -shuffle=on -parallel 2 ./diff
+
+  # Rex runs only on macOS, so the same tests also run there. Not a required
+  # check: it reports when a runner turns up and blocks nothing. If one kind
+  # keeps missing, try macos-15-intel.
+  test-macos:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
