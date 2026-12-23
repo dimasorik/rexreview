@@ -14,22 +14,29 @@ import (
 const branchTimeout = 5 * time.Second
 
 type branchesMsg struct {
+	kind     overlayKind // overlayBase or overlaySource
 	branches []string
 	err      error
 }
 
 func (m *model) openBasePicker() tea.Cmd {
-	switch {
-	case m.onPRTab():
-		return nil
-	case m.baseFromFlag:
+	if m.baseFromFlag && m.tab != tabPR {
 		m.flash("the -base flag sets the base")
+		return nil
+	}
+	return m.openBranchPicker(overlayBase)
+}
+
+func (m *model) openSourcePicker() tea.Cmd { return m.openBranchPicker(overlaySource) }
+
+func (m *model) openBranchPicker(kind overlayKind) tea.Cmd {
+	if m.onPRTab() {
 		return nil
 	}
 	repo := m.repo
 	return m.timed(branchTimeout, "branch list", func(ctx context.Context) tea.Msg {
-		branches, err := repo.Branches(ctx)
-		return branchesMsg{branches: branches, err: err}
+		branches, err := repo.Branches(ctx, kind == overlaySource)
+		return branchesMsg{kind: kind, branches: branches, err: err}
 	})
 }
 
@@ -44,7 +51,15 @@ func (m *model) onBranches(msg branchesMsg) {
 	case m.mode != modeNormal:
 		// A picker on top of the comment box could hide it and lose the
 		// comment.
-		m.flash("close the box, then press " + firstKey(m.keys.BasePick) + " to pick a base")
+		pick, what := m.keys.BasePick, "base"
+		if msg.kind == overlaySource {
+			pick, what = m.keys.SourcePick, "source"
+		}
+		m.flash("close the box, then press " + firstKey(pick) + " to pick a " + what)
+		return
+	}
+	if msg.kind == overlaySource {
+		m.openOverlay(m.sourceOverlay(msg.branches))
 		return
 	}
 	ov := newOverlay(overlayBase, "base branch for the branch scope (or type any ref)")
@@ -74,10 +89,27 @@ func (m *model) onBranches(msg branchesMsg) {
 	m.openOverlay(ov)
 }
 
-// baseRef prefers a valid typed ref, such as a tag, over the first match.
+// sourceOverlay lists the local x beside origin/x, because either can have
+// commits that the other does not.
+func (m *model) sourceOverlay(branches []string) *overlay {
+	ov := newOverlay(overlaySource, "source branch to compare with "+m.base+" (or type any ref)")
+	items := []overlayItem{{label: "working tree", detail: "the checkout, with uncommitted changes"}}
+	for _, b := range branches {
+		items = append(items, overlayItem{label: b, id: b})
+	}
+	for i := range items {
+		if items[i].id == m.source {
+			items[i].tag = "current"
+		}
+	}
+	ov.setItems(items)
+	return ov
+}
+
+// pickedRef prefers a valid typed ref, such as a tag, over the first match.
 // A match that the user moves the cursor to wins over the typed text.
-func (m *model) baseRef(it *overlayItem) (ref string, ok bool) {
-	ctx, done := m.gitContext("base resolve")
+func (m *model) pickedRef(it *overlayItem) (ref string, ok bool) {
+	ctx, done := m.gitContext("ref resolve")
 	defer done(nil)
 	ref = strings.TrimSpace(m.overlay.input.Value())
 	_, err := m.repo.ResolveRev(ctx, ref)

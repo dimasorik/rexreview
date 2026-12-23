@@ -91,9 +91,9 @@ func (m *model) diffCommand(f vcs.File, line int) (ed editor.Command, err error)
 		return editor.Command{}, err
 	}
 	newFile := filepath.Join(m.repo.Root(), f.Path)
-	// The commits scope does not show the working tree. A deleted file, a
-	// link and a submodule have no file to edit.
-	if info, statErr := os.Lstat(newFile); m.shownScope == scopeCommits || statErr != nil || !info.Mode().IsRegular() {
+	// Commits and a picked source branch are not the working tree. A deleted
+	// file, a link and a submodule have no file to edit.
+	if info, statErr := os.Lstat(newFile); m.shownRev != "" || statErr != nil || !info.Mode().IsRegular() {
 		if newFile, err = writeSide(dir, "new", f.Path, f.NewText); err != nil {
 			return editor.Command{}, err
 		}

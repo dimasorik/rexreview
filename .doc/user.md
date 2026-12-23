@@ -43,7 +43,7 @@ The diff is on the left. The changed files are on the right.
 The editor is the `editor` setting, `$VISUAL`, `$EDITOR`, or the `core.editor` of git, in
 that order. `E` works with VS Code and its forks, Zed, Vim, Neovim, and the JetBrains
 editors. For another tool, set `diff_editor`. You can edit the new side, unless you look
-at commits.
+at commits or a picked source branch.
 
 rexreview reloads when a file changes.
 
@@ -62,6 +62,12 @@ Some files show a note instead of the diff:
 - `g`: the commits that you pick
 
 Press `B` to pick the base branch, and `G` to pick the commits.
+
+Press `H` to pick the source branch: the one that the branch scope compares with the
+base. You can review it without a checkout. The list has local and `origin` branches, and
+you can type any other ref. Pick `working tree` to go back to your checkout. rexreview
+starts with the working tree each time, also in a submodule that you pick with `R`. The
+Files and PR tabs and the `G` list always show the checkout.
 
 In a repository with submodules, press `R` to review another one. The list shows the
 outermost repository and each checked-out submodule, with the ones that have changes
@@ -158,8 +164,8 @@ The other settings are as in
 - `editor_placement` says where `e` and `E` open a terminal editor in Rex: in a pane on the
   right, in a pane below, or in a floating layer. A GUI editor, such as `code -g`,
   opens its own window either way.
-- rexreview adds the `focus`, `top`, `bottom`, and `edit-diff` key actions. If you give one
-  of the keys Home, End, or `E` to another action, your setting wins.
+- rexreview adds the `focus`, `top`, `bottom`, `edit-diff`, and `source-pick` key actions.
+  If you give one of the keys Home, End, `E`, or `H` to another action, your setting wins.
 - rexreview has no `theme` and no `auto_open`.
 
 After a change, run `rex config reload`.

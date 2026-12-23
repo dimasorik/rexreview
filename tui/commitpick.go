@@ -30,7 +30,7 @@ func (m *model) openCommitPicker() tea.Cmd {
 	ov := newOverlay(overlayCommits, "commits")
 	repo, base := m.repo, m.base
 	cmd, stop := m.stoppable(commitTimeout, "commit list", func(ctx context.Context) tea.Msg {
-		since, err := repo.MergeBaseCommit(ctx, base)
+		since, err := repo.MergeBaseCommit(ctx, base, "HEAD")
 		if head, headErr := repo.ResolveRev(ctx, "HEAD"); err != nil || headErr != nil || since == head {
 			since = ""
 		}

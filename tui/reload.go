@@ -58,7 +58,7 @@ func (m *model) startReload() tea.Cmd {
 func (m *model) reloadInput(force bool) reloadInput {
 	in := reloadInput{
 		repo: m.repo, gen: m.reloads.gen, scope: m.scope,
-		base: m.base, oldest: m.oldest, newest: m.newest, force: force, shownTrees: m.shownTrees,
+		base: m.base, source: m.source, oldest: m.oldest, newest: m.newest, force: force, shownTrees: m.shownTrees,
 		prevFiles: make(map[string]changedFile, len(m.changes.files)),
 	}
 	for _, f := range m.changes.files {
@@ -77,13 +77,14 @@ func (m *model) reloadInput(force bool) reloadInput {
 }
 
 type reloadInput struct {
-	repo                       *vcs.Repo
-	gen                        int
-	scope                      Scope
-	base, oldest, newest, note string
-	turnTree, shownTrees       string
-	force                      bool
-	prevFiles                  map[string]changedFile
+	repo                 *vcs.Repo
+	gen                  int
+	scope                Scope
+	base, source         string
+	oldest, newest, note string
+	turnTree, shownTrees string
+	force                bool
+	prevFiles            map[string]changedFile
 }
 
 type changesMsg struct {
@@ -126,7 +127,14 @@ func (in reloadInput) trees(ctx context.Context) (oldTree, newTree string, err e
 	case ScopeLastTurn:
 		oldTree = in.turnTree
 	case ScopeBranch:
-		oldTree, err = in.repo.MergeBaseTree(ctx, in.base)
+		if in.source != "" {
+			if oldTree, err = in.repo.MergeBaseTree(ctx, in.base, in.source); err != nil {
+				return "", "", err
+			}
+			newTree, err = in.repo.Tree(ctx, in.source)
+			return oldTree, newTree, err
+		}
+		oldTree, err = in.repo.MergeBaseTree(ctx, in.base, "HEAD")
 	default:
 		oldTree, err = in.repo.HeadTree(ctx)
 	}
@@ -200,14 +208,14 @@ func (m *model) onChanges(msg changesMsg) {
 	if err == nil && note == "" && msg.unchanged {
 		return
 	}
-	if err != nil && len(m.changes.files) > 0 && m.shownScope == m.scope {
+	if err != nil && len(m.changes.files) > 0 && m.shownScope == m.scope && m.shownRev == m.diffRev() {
 		m.flash("refresh failed: " + err.Error())
 		return
 	}
 	if err != nil {
 		note = err.Error()
 	}
-	m.shownScope = m.scope
+	m.shownScope, m.shownRev = m.scope, m.diffRev()
 	if note != "" {
 		// A note for too many files keeps the trees. A reload of the same
 		// trees then does nothing.

@@ -63,9 +63,13 @@ func (m *model) contentFor(path string, side diff.Side) string {
 	return ""
 }
 
+// diffRev names what the scope shows, or is "" if that is the working tree.
 func (m *model) diffRev() string {
-	if m.scope == scopeCommits {
+	switch m.scope {
+	case scopeCommits:
 		return m.oldest + ".." + m.newest
+	case ScopeBranch:
+		return m.source
 	}
 	return ""
 }

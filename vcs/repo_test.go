@@ -161,14 +161,14 @@ func TestScopes(t *testing.T) {
 			unc[1].OldText, unc[1].NewText, "one\n", "one\ntwo\n")
 	}
 
-	mb, err := r.MergeBaseTree(ctx, "main")
+	mb, err := r.MergeBaseTree(ctx, "main", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := names(changes(t, r, mb, now)); got != "A.gitignore Ma.txt Ab.txt Anew.txt" {
 		t.Errorf("Diff(merge base, snapshot) = %s, want A.gitignore Ma.txt Ab.txt Anew.txt", got)
 	}
-	_, err = r.MergeBaseTree(ctx, "nosuchbranch")
+	_, err = r.MergeBaseTree(ctx, "nosuchbranch", "HEAD")
 	if _, ok := errors.AsType[*exec.ExitError](err); !ok {
 		t.Errorf("MergeBaseTree(nosuchbranch) = %v, want the error of git", err)
 	}
@@ -529,7 +529,7 @@ func TestRefs(t *testing.T) {
 	t.Parallel()
 	r, dir := openTestRepo(t)
 	ctx := t.Context()
-	if bs, err := r.Branches(ctx); err != nil || strings.Join(bs, " ") != "feat main" {
+	if bs, err := r.Branches(ctx, false); err != nil || strings.Join(bs, " ") != "feat main" {
 		t.Errorf("Branches = %v, %v, want [feat main], nil", bs, err)
 	}
 	if b := r.DefaultBase(ctx); b != "main" {
@@ -549,8 +549,12 @@ func TestRefs(t *testing.T) {
 	old := testgit.Git(t, dir, "hash-object", "-t", "commit", "-w", filepath.Join(obj, "old"))
 	testgit.Git(t, dir, "update-ref", "refs/heads/old", strings.TrimSpace(old))
 	want := "feat origin/main old"
-	if bs, err := r.Branches(ctx); err != nil || strings.Join(bs, " ") != want {
+	if bs, err := r.Branches(ctx, false); err != nil || strings.Join(bs, " ") != want {
 		t.Errorf("Branches with remotes = %v, %v, want %s", bs, err, want)
+	}
+	want = "feat main origin/main old"
+	if bs, err := r.Branches(ctx, true); err != nil || strings.Join(bs, " ") != want {
+		t.Errorf("all Branches with remotes = %v, %v, want %s", bs, err, want)
 	}
 	if _, err := r.ResolveRev(ctx, "nosuchref"); err == nil {
 		t.Error("ResolveRev(nosuchref): no error, want an error")
@@ -790,7 +794,7 @@ func TestCommitsFirstParent(t *testing.T) {
 		return s
 	}
 
-	since, err := r.MergeBaseCommit(ctx, "main")
+	since, err := r.MergeBaseCommit(ctx, "main", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}

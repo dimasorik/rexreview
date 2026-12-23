@@ -270,6 +270,7 @@ type model struct {
 	reloads         reloadState
 	shownTrees      string
 	shownScope      Scope
+	shownRev        string // the diffRev of the shown files
 	changesLoaded   bool
 	held            []tea.Msg
 	// The state from before a restart, until the first loads restore it.
@@ -283,6 +284,7 @@ type model struct {
 	scope         Scope
 	expandedFolds map[string]*expandedFolds
 	base          string
+	source        string // the branch to compare with base, or "" for the working tree
 	defaultBase   string
 	baseFromFlag  bool
 	oldest        string

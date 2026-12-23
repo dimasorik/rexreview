@@ -69,8 +69,9 @@ func (r *Repo) Commits(ctx context.Context, since string) ([]Commit, error) {
 	return cs, nil
 }
 
-// Branches returns the branches, newest first. origin/x hides the local x.
-func (r *Repo) Branches(ctx context.Context) ([]string, error) {
+// Branches returns the branches, newest first. origin/x hides the local x,
+// unless all is set.
+func (r *Repo) Branches(ctx context.Context, all bool) ([]string, error) {
 	out, err := r.run(ctx, nil, "for-each-ref", "--sort=-committerdate",
 		"--format=%(refname)", "refs/remotes/origin", "refs/heads")
 	if err != nil {
@@ -88,7 +89,7 @@ func (r *Repo) Branches(ctx context.Context) ([]string, error) {
 		local, isLocal := strings.CutPrefix(ref, "refs/heads/")
 		remote := strings.TrimPrefix(ref, "refs/remotes/")
 		switch {
-		case isLocal && !onOrigin[local]:
+		case isLocal && (all || !onOrigin[local]):
 			bs = append(bs, local)
 		case !isLocal && remote != "origin/HEAD":
 			bs = append(bs, remote)

@@ -23,6 +23,7 @@ type overlayKind int
 const (
 	overlayAgents overlayKind = iota
 	overlayBase
+	overlaySource
 	overlayCommits
 	overlayComments
 	overlaySearch
@@ -295,7 +296,7 @@ func (m *model) inputChanged() tea.Cmd {
 	switch ov.kind {
 	case overlaySearch:
 		return m.startGrep()
-	case overlayBase:
+	case overlayBase, overlaySource:
 		ov.filter()
 	}
 	return nil
@@ -316,7 +317,7 @@ func (m *model) choose() tea.Cmd {
 		m.addRecent(it.id)
 		m.jumpTo(it.id, diff.SideNew, max(it.line, 1))
 	case overlayBase:
-		ref, ok := m.baseRef(it)
+		ref, ok := m.pickedRef(it)
 		m.closeOverlay()
 		if !ok {
 			m.flash("no such ref: " + ref)
@@ -334,6 +335,15 @@ func (m *model) choose() tea.Cmd {
 			return nil
 		}
 		m.base = ref
+		m.setScope(ScopeBranch)
+	case overlaySource:
+		ref, ok := m.pickedRef(it)
+		m.closeOverlay()
+		if !ok && ref != "" { // "" is the working tree
+			m.flash("no such ref: " + ref)
+			return nil
+		}
+		m.source = ref
 		m.setScope(ScopeBranch)
 	case overlayCommits:
 		if it == nil {
