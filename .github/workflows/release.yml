@@ -1,16 +1,28 @@
 name: release
 
-# Publish a release on GitHub, for example with "gh release create v0.1.0".
-# This workflow then adds the binaries to it and updates the cask.
+# Each merged pull request releases the next version: a title that starts with
+# "feat" bumps the minor version, any other the patch. A change to nothing but
+# docs, tests, workflows or the cask releases nothing. Run the workflow by hand
+# with a version to choose it: "gh workflow run release.yml -f version=v1.0.0".
 on:
-  release:
-    types: [published]
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, like v1.2.3"
+        required: true
 
 permissions:
   contents: read
 
+# Two merges in a row release one after the other, each with its own version.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  # CI runs only on branches, so a release runs the tests again.
+  # CI's checks on master do not gate this workflow, so it runs the tests again.
   test:
     # On Linux: GitHub's macOS runners are often short, and a release must not
     # wait for one. CI's test-macos job covers macOS on master.
@@ -40,22 +52,64 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # GoReleaser pushes a branch with Casks/rexreview.rb and opens a pull
-    # request for it.
+    # request for it. This job then merges that pull request.
     permissions:
       contents: write
       pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Choose the version
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$(git tag --points-at HEAD)" ]; then
+            echo "HEAD is released already"; exit 0
+          fi
+          if [ -z "$VERSION" ]; then
+            if git diff --quiet HEAD^ HEAD -- . ':!.github' ':!Casks' ':!.doc' ':!*.md' ':!test' ':!*_test.go'; then
+              echo "only docs, workflows or the cask changed: no release"; exit 0
+            fi
+            last=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1)
+            IFS=. read -r major minor patch <<< "${last#v}"
+            title=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" -q '.[0].title // empty')
+            case "${title:-$(git log -1 --format=%s)}" in
+              feat*) VERSION=v$major.$((minor + 1)).0 ;;
+              *) VERSION=v$major.$minor.$((patch + 1)) ;;
+            esac
+          fi
+          if ! echo "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "not a version: $VERSION"; exit 1
+          fi
+          git tag "$VERSION"
+          git push origin "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v7
+        if: steps.version.outputs.version
         with:
           go-version-file: go.mod
           # go.mod has no patch version. Build with the newest 1.x.y.
           check-latest: true
       - uses: goreleaser/goreleaser-action@v7
+        if: steps.version.outputs.version
         with:
           version: "~> v2"
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # A pull request opened with GITHUB_TOKEN starts no workflow, so CI is
+      # started by hand for the required checks. Its merge, also made with
+      # GITHUB_TOKEN, starts no workflow either, so it releases nothing.
+      - name: Merge the cask pull request
+        if: steps.version.outputs.version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          branch="rexreview-${VERSION#v}"
+          gh workflow run ci.yml --ref "$branch"
+          gh pr merge "$branch" --squash --auto
