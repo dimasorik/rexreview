@@ -242,18 +242,18 @@ func (r *Repo) ParentTree(ctx context.Context, rev string) (string, error) {
 }
 
 // MergeBaseTree returns the tree ID of [Repo.MergeBaseCommit].
-func (r *Repo) MergeBaseTree(ctx context.Context, base string) (string, error) {
-	c, err := r.MergeBaseCommit(ctx, base)
+func (r *Repo) MergeBaseTree(ctx context.Context, base, head string) (string, error) {
+	c, err := r.MergeBaseCommit(ctx, base, head)
 	if err != nil {
 		return "", err
 	}
 	return r.Tree(ctx, c)
 }
 
-// MergeBaseCommit returns the merge base commit of base and HEAD. It fails
+// MergeBaseCommit returns the merge base commit of base and head. It fails
 // if HEAD has no commit. Other errors wrap the [*exec.ExitError] of git.
-func (r *Repo) MergeBaseCommit(ctx context.Context, base string) (string, error) {
-	out, err := r.run(ctx, nil, "merge-base", "--end-of-options", base, "HEAD")
+func (r *Repo) MergeBaseCommit(ctx context.Context, base, head string) (string, error) {
+	out, err := r.run(ctx, nil, "merge-base", "--end-of-options", base, head)
 	if err != nil {
 		if _, rerr := r.run(ctx, nil, "rev-parse", "-q", "--verify", "HEAD"); isExitOne(rerr) {
 			return "", errNoCommits

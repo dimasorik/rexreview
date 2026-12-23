@@ -15,12 +15,14 @@ import (
 // saves its state to a file, and the new process reads it.
 
 type resumeState struct {
-	Tab   tab         `json:"tab"`
-	Scope Scope       `json:"scope"`
-	Base  string      `json:"base"`
-	From  string      `json:"from"` // the oldest commit in the commits scope
-	To    string      `json:"to"`   // the newest commit in the commits scope
-	Turn  *resumeTurn `json:"turn"`
+	Tab   tab    `json:"tab"`
+	Scope Scope  `json:"scope"`
+	Base  string `json:"base"`
+	// Source is "" for the working tree.
+	Source string      `json:"source,omitzero"`
+	From   string      `json:"from"` // the oldest commit in the commits scope
+	To     string      `json:"to"`   // the newest commit in the commits scope
+	Turn   *resumeTurn `json:"turn"`
 
 	// Files are stored by path, because the file lists can change during
 	// a restart.
@@ -75,6 +77,7 @@ func (m *model) saveResume() (string, error) {
 		Tab:        m.tab,
 		Scope:      m.scope,
 		Base:       m.base,
+		Source:     m.source,
 		From:       m.oldest,
 		To:         m.newest,
 		Changes:    m.changes.pane.place(),
@@ -152,7 +155,8 @@ func (m *model) restoreSettings(s *resumeState) {
 	m.allFiles.navigator.reveal(s.FilePath)
 	m.allFiles.listing.want = true
 	m.pr.place = &s.PR // the PR loads later, and onPR restores the position
-	m.tab, m.scope, m.base, m.oldest, m.newest = s.Tab, s.Scope, s.Base, s.From, s.To
+	m.tab, m.scope, m.base, m.source = s.Tab, s.Scope, s.Base, s.Source
+	m.oldest, m.newest = s.From, s.To
 	if t := s.Turn; t != nil {
 		m.turn = &turnState{app: t.App, tree: t.Tree, running: t.Running, at: t.At}
 	}

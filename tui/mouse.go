@@ -435,6 +435,8 @@ func (m *model) clickHeader(a headerAction) tea.Cmd {
 		m.setScope(s)
 	case a == headerBase:
 		return m.openBasePicker()
+	case a == headerSource:
+		return m.openSourcePicker()
 	case a == headerCommits:
 		return m.openCommitPicker()
 	case a == headerAgent:

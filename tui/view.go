@@ -60,8 +60,9 @@ const (
 	headerTabPR
 	headerScope0  // the first scope; add the scope's index for the others
 	headerBase    = headerScope0 + headerAction(len(scopes))
-	headerCommits = headerBase + 1
-	headerAgent   = headerBase + 2
+	headerSource  = headerBase + 1
+	headerCommits = headerBase + 2
+	headerAgent   = headerBase + 3
 )
 
 type headerSpan struct {
@@ -124,6 +125,10 @@ func (m *model) headerScopes(l *headerLine) {
 	}
 	switch m.scope {
 	case ScopeBranch:
+		if m.source != "" {
+			l.add(termtext.Quote(m.source)+dimStyle.Render(" ▾"), headerSource)
+			l.add(" ", headerNone)
+		}
 		l.add(dimStyle.Render("vs ")+m.base+dimStyle.Render(" ▾"), headerBase)
 	case scopeCommits:
 		l.add(m.commitsLabel(), headerCommits)

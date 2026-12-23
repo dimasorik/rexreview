@@ -39,7 +39,7 @@ func TestRevIsNotAnOption(t *testing.T) {
 		if id, err := r.Tree(ctx, rev); err == nil {
 			t.Errorf("Tree(%q) = %s, want an error", rev, id)
 		}
-		if id, err := r.MergeBaseTree(ctx, rev); err == nil {
+		if id, err := r.MergeBaseTree(ctx, rev, "HEAD"); err == nil {
 			t.Errorf("MergeBaseTree(%q) = %s, want an error", rev, id)
 		}
 		if id, err := r.ParentTree(ctx, rev); err == nil {

@@ -64,6 +64,22 @@ func TestEditDiff(t *testing.T) {
 			return has("/new/b.go\n", "var B = 2\n")(s) && !strings.Contains(s, "not in the commit")
 		})
 	})
+	t.Run("source branch", func(t *testing.T) {
+		repo := newRepo(t)
+		testgit.WriteFile(t, repo, "b.go", "not in the commit\n")
+		bin := tools(t, map[string]string{"mydiff": sides})
+		tm := start(t, repo, opts{path: bin, args: []string{"-config", `{"diff_editor": "mydiff {old} {new}"}`}})
+		tm.waitFor("Changes (3)")
+		tm.keys("H")
+		tm.waitFor("source branch to compare with main")
+		tm.typed("feat")
+		tm.keys("enter")
+		tm.waitFor("feat ▾ vs main", "b.go  +3 -0")
+		tm.keys("E")
+		waitFile(t, filepath.Join(bin, "got"), "the text of the branch", func(s string) bool {
+			return has("/new/b.go\n", "var B = 2\n")(s) && !strings.Contains(s, "not in the commit")
+		})
+	})
 	t.Run("no diff mode", func(t *testing.T) {
 		tmp := t.TempDir()
 		bin := tools(t, map[string]string{"micro": "", "mydiff": sides})

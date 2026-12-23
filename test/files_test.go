@@ -317,7 +317,7 @@ func TestPRTabKeepsList(t *testing.T) {
 // end of a list are the exceptions, and so are 1, 2 and 3 on their own tab.
 func TestKeysAnswer(t *testing.T) {
 	all := []string{
-		"tab", "u", "b", "t", "g", "B", "G", "w", "m", "|", "p", "z", "<", ">", "v", "c", "e", "E",
+		"tab", "u", "b", "t", "g", "B", "H", "G", "w", "m", "|", "p", "z", "<", ">", "v", "c", "e", "E",
 		"d", "n", "N", "l", "/", "ctrl+f", ":", "?", "s", "S", "y", "Y", "o", "r", "]", "[", "f",
 		"left", "right", "U", "q", "Q",
 	}
