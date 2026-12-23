@@ -18,9 +18,9 @@ concurrency:
 jobs:
   # Rex runs only on macOS, so rexreview is tested there.
   test:
-    # macOS arm64 runners are short, and GitHub cancels a job that waits 15
-    # minutes for one. Intel runners have room. rexreview builds for both.
-    runs-on: macos-15-intel
+    # GitHub cancels a job that waits 15 minutes for a runner. If that keeps
+    # happening, try macos-15-intel: the two kinds run short at different times.
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
