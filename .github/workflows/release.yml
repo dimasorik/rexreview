@@ -102,14 +102,22 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # A pull request opened with GITHUB_TOKEN starts no workflow, so CI is
-      # started by hand for the required checks. Its merge, also made with
-      # GITHUB_TOKEN, starts no workflow either, so it releases nothing.
+      # CI on a pull request opened with GITHUB_TOKEN waits for approval, and
+      # the required checks count only from that run. The merge, also made
+      # with GITHUB_TOKEN, starts no workflow, so it releases nothing.
       - name: Merge the cask pull request
         if: steps.version.outputs.version
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           branch="rexreview-${VERSION#v}"
-          gh workflow run ci.yml --ref "$branch"
           gh pr merge "$branch" --squash --auto
+          for _ in $(seq 30); do
+            run=$(gh run list -b "$branch" -e pull_request -w ci -L 1 --json databaseId -q '.[0].databaseId')
+            [ -n "$run" ] && break
+            sleep 10
+          done
+          if [ -z "$run" ]; then
+            echo "no CI run for $branch"; exit 1
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/approve"
