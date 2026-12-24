@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/dimasorik/rexreview/internal/proc"
@@ -285,11 +286,30 @@ func binaryOf(archive []byte) ([]byte, error) {
 // replaceFile uses one rename, so path is never half written. If check
 // fails on the new file, path does not change.
 func replaceFile(path string, content []byte, check func(tmp string) error) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".rexreview-update-*")
+	name, err := writeTemp(filepath.Dir(path), content)
+	if name != "" {
+		defer func() { _ = os.Remove(name) }() // a no-op after the rename
+	}
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }() // a no-op after the rename
+	if err := check(name); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+// writeTemp writes an executable temporary file in dir. On Linux, a process
+// forked while the file is open for writing keeps it open, and running the
+// file fails with "text file busy". Holding ForkLock keeps forks out until
+// the file is closed.
+func writeTemp(dir string, content []byte) (string, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	tmp, err := os.CreateTemp(dir, ".rexreview-update-*")
+	if err != nil {
+		return "", err
+	}
 	_, err = tmp.Write(content)
 	if err == nil {
 		err = tmp.Chmod(0o755)
@@ -297,13 +317,7 @@ func replaceFile(path string, content []byte, check func(tmp string) error) erro
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil {
-		return err
-	}
-	if err := check(tmp.Name()); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return tmp.Name(), err
 }
 
 func get(ctx context.Context, url string, limit int64) ([]byte, error) {

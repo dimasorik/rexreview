@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/dimasorik/rexreview/internal/proc"
@@ -128,10 +129,20 @@ func WriteFile(tb testing.TB, dir, name, content string) {
 func Script(tb testing.TB, dir, name, body string) string {
 	tb.Helper()
 	p := filepath.Join(dir, name)
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+	if err := WriteExecutable(p, []byte("#!/bin/sh\n"+body)); err != nil {
 		tb.Fatal(err)
 	}
 	return p
+}
+
+// WriteExecutable writes an executable file. On Linux, a process that a
+// parallel test forks while the file is open for writing keeps it open,
+// and running the file fails with "text file busy". Holding ForkLock
+// keeps forks out until the file is closed.
+func WriteExecutable(path string, data []byte) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, data, 0o755)
 }
 
 // Fixture is a repository that a package builds once and copies for each
