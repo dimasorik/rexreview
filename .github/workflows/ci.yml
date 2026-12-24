@@ -4,8 +4,6 @@ on:
   push:
     branches: [master]
   pull_request:
-  # The release workflow starts CI on the cask pull request it opens.
-  workflow_dispatch:
   # Each week, check the code against the new vulnerability reports.
   schedule:
     - cron: "0 6 * * 1"
